@@ -1,4 +1,5 @@
 using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 
 namespace PhantomScreenGuard;
@@ -19,6 +20,8 @@ internal sealed class SoundKeeper : IDisposable
     private readonly object _sync = new();
     private WasapiOut _output;
     private MMDevice _device;
+    private string _expectedDeviceId;
+    private int _missingSessionTicks;
     private DateTime _nextRetry = DateTime.MinValue;
     private bool _disposed;
 
@@ -101,8 +104,24 @@ internal sealed class SoundKeeper : IDisposable
 
     public void Restart()
     {
-        Stop();
-        Start();
+        lock (_sync)
+        {
+            if (_disposed)
+                return;
+
+            Cleanup();
+            _nextRetry = DateTime.MinValue;
+            Initialize();
+        }
+    }
+
+    public void OnSystemResume()
+    {
+        if (_disposed || !AppSettings.Current.KeepAudioAlive)
+            return;
+
+        Logger.Log(L10n.Get("SystemResumed"));
+        Restart();
     }
 
     public void EnsureRunning()
@@ -110,19 +129,110 @@ internal sealed class SoundKeeper : IDisposable
         if (_disposed || !AppSettings.Current.KeepAudioAlive)
             return;
 
-        if (IsRunning)
-            return;
-
         lock (_sync)
         {
-            if (_output?.PlaybackState == PlaybackState.Playing)
+            string desiredId = ResolveDesiredDeviceId();
+            if (desiredId == null)
                 return;
+
+            bool alive = _output != null && _output.PlaybackState == PlaybackState.Playing;
+            bool deviceChanged = alive &&
+                !string.Equals(desiredId, _expectedDeviceId, StringComparison.OrdinalIgnoreCase);
+            bool deviceInactive = alive &&
+                (_device == null || _device.State != DeviceState.Active);
+
+            bool sessionMissing = false;
+            if (alive && !deviceChanged && !deviceInactive && _device != null)
+            {
+                if (HasActiveSession(_device))
+                {
+                    _missingSessionTicks = 0;
+                }
+                else if (++_missingSessionTicks >= 3)
+                {
+                    sessionMissing = true;
+                    Logger.Log(L10n.Get("SessionMissing"));
+                }
+            }
+            else
+            {
+                _missingSessionTicks = 0;
+            }
+
+            if (deviceChanged)
+                Logger.Log(L10n.Get("DefaultAudioChanged", _expectedDeviceId, desiredId));
+
+            if (alive && !deviceChanged && !deviceInactive && !sessionMissing)
+                return;
+
+            if (deviceChanged || sessionMissing)
+                _nextRetry = DateTime.MinValue;
 
             if (DateTime.Now < _nextRetry)
                 return;
 
             Cleanup();
             Initialize();
+        }
+    }
+
+    private static string ResolveDesiredDeviceId()
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+
+            string configured = AppSettings.Current.SoundDeviceId;
+            if (!string.IsNullOrWhiteSpace(configured))
+            {
+                var configuredDevice = enumerator.GetDevice(configured);
+                if (configuredDevice != null)
+                {
+                    string id = configuredDevice.ID;
+                    bool active = configuredDevice.State == DeviceState.Active;
+                    configuredDevice.Dispose();
+
+                    if (active)
+                        return id;
+                }
+            }
+
+            var fallback = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            if (fallback == null)
+                return null;
+
+            string fallbackId = fallback.ID;
+            fallback.Dispose();
+            return fallbackId;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool HasActiveSession(MMDevice device)
+    {
+        try
+        {
+            var sessions = device.AudioSessionManager.Sessions;
+            uint currentPid = (uint)Environment.ProcessId;
+
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                var session = sessions[i];
+                if (session.GetProcessID == currentPid &&
+                    session.State == AudioSessionState.AudioSessionStateActive)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -173,6 +283,7 @@ internal sealed class SoundKeeper : IDisposable
 
             _device = device;
             _output = output;
+            _expectedDeviceId = device.ID;
             _nextRetry = DateTime.MinValue;
 
             Logger.Log(L10n.Get("AudioStarted") + device.FriendlyName);
@@ -216,6 +327,9 @@ internal sealed class SoundKeeper : IDisposable
 
             _output = null;
         }
+
+        _expectedDeviceId = null;
+        _missingSessionTicks = 0;
 
         if (_device != null)
         {

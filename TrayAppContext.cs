@@ -23,6 +23,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _messageWindow.WndMessage += OnWindowMessage;
         _engine = new GuardEngine(_messageWindow.Handle);
         _soundKeeper = new SoundKeeper();
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         if (AppSettings.Current.KeepAudioAlive)
             _soundKeeper.Start();
@@ -235,6 +236,12 @@ internal sealed class TrayAppContext : ApplicationContext
         RebuildMenu();
     }
 
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+            _soundKeeper.OnSystemResume();
+    }
+
     private void OnWindowMessage(int msg, IntPtr wParam)
     {
         if (msg == Win32.WM_HOTKEY && wParam.ToInt32() == Win32.HOTKEY_ID)
@@ -343,6 +350,7 @@ internal sealed class TrayAppContext : ApplicationContext
     {
         if (disposing)
         {
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             _timer.Dispose();
             _soundKeeper.Dispose();
             _tray.ContextMenuStrip?.Dispose();

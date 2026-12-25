@@ -51,6 +51,9 @@ internal static class L10n
         ["EnumAudioFailed"] = "枚举音频设备失败：",
         ["AudioStarted"] = "持续静音已启动：",
         ["AudioStartFailed"] = "持续静音启动失败：",
+        ["DefaultAudioChanged"] = "默认音频设备已变化，重建静音流：{0} -> {1}",
+        ["SystemResumed"] = "系统从睡眠恢复，重建静音流。",
+        ["SessionMissing"] = "未检测到本进程的音频会话，重建静音流。",
         ["NoRenderDevice"] = "没有可用的渲染音频设备。",
         ["NoAudioFormat"] = "WASAPI 无法初始化任何候选静音格式。"
     };
@@ -98,6 +101,9 @@ internal static class L10n
         ["EnumAudioFailed"] = "Failed to enumerate audio devices: ",
         ["AudioStarted"] = "Continuous silence started: ",
         ["AudioStartFailed"] = "Failed to start continuous silence: ",
+        ["DefaultAudioChanged"] = "Default audio device changed; restarting silence stream: {0} -> {1}",
+        ["SystemResumed"] = "System resumed from sleep; restarting silence stream.",
+        ["SessionMissing"] = "Active audio session for this process not found; restarting silence stream.",
         ["NoRenderDevice"] = "No available render audio device.",
         ["NoAudioFormat"] = "WASAPI could not initialize any candidate silence format."
     };
